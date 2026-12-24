@@ -11,6 +11,8 @@ Requires numpy, netCDF4 and matplotlib. Cartopy is optional. No online downloads
 By default read just the observation diagnostics. Use an empty output directory.
 GSI adjusted departures and JEDI ombg/oman reflect each system's own operator and
 corrections. The matched subset identifies reports, not identical corrected values.
+Matches prefer the same rounded second, then allow a one-second difference
+only if each report has a single remaining candidate in the other system.
 Use --raw-pw to compare unadjusted GPS IPW for the same accepted reports.
 This requires GSI unadjusted departures and JEDI ObsBias at both endpoints.
 For a warm cycle compare paired files in the live stmp forecast INPUT directory.
@@ -288,6 +290,29 @@ def save_table(path, rows):
         csvout.writerows(rows)
 
 
+def matched_keys(gsi, jedi):
+    """Pair reports within one variable and type, reserving exact times first."""
+    def neighbor(key, source, target):
+        station, second, lat, lon, level = key
+        candidates = [(station, second + offset, lat, lon, level) for offset in (-1, 1)]
+        # A key present on both sides is reserved, including ambiguous duplicates.
+        remaining = [k for k in candidates if k in target and k not in source]
+        if len(remaining) == 1 and target[remaining[0]] is not None:
+            return remaining[0]
+        return None
+
+    for key, value in gsi.items():
+        if value is None:
+            continue
+        if key in jedi:
+            if jedi[key] is not None:
+                yield key, key
+            continue
+        other = neighbor(key, gsi, jedi)
+        if other is not None and neighbor(other, jedi, gsi) == key:
+            yield key, other
+
+
 def observation_stats(args):
     results = [read_gsi(analysis_dir(args.gsi, args), args),
                read_jedi(analysis_dir(args.jedi, args), args)]
@@ -314,10 +339,10 @@ def observation_stats(args):
                 pooled['own', label].append(data)
                 by_system[label] = rec['keys']
             if len(by_system) == 2:
-                g, j = by_system.values()
-                common = [k for k in g if g[k] is not None and j.get(k) is not None]
-                for label, mapping in by_system.items():
-                    data = np.array([mapping[k] for k in common]).reshape(-1, 2)
+                common = list(matched_keys(by_system['GSI'], by_system['JEDI']))
+                for index, label in enumerate(SYSTEMS):
+                    mapping = by_system[label]
+                    data = np.array([mapping[pair[index]] for pair in common]).reshape(-1, 2)
                     rows.append(summarize(field, key[1], label, 'matched', data))
                     pooled['matched', label].append(data)
         for (sample, label), arrays in pooled.items():
@@ -405,7 +430,7 @@ def plot_fits(rows, sample, group, args):
                 ax.text(.994, y, '%+.1f%%' % pct, va='center', ha='right', fontsize=12, color=color)
             previous = key
         ax.axvline(pos(0), color='#8798a7', lw=.8)
-        foot = ('Unique station, type, time, position and applicable level matches only.  ' if sample=='matched'
+        foot = ('Unique station, type, position and level matches within ±1 second.  ' if sample=='matched'
                 else 'Counts require valid departures and passing QC at both stages.  ')
         basis = 'GSI adjusted departures and JEDI ombg/oman measure fit to assimilated data.'
         if args.raw_pw and any(r['variable'] == 'pw' for r in part):
@@ -646,8 +671,10 @@ def main():
                   file=args.log)
         print('Default O-B and O-A are adjusted GSI departures and JEDI ombg/oman. '
               'Own N requires use at both endpoints and finite departures. '
-              'Matched N also requires unique station ID, type, variable, second, position '
+              'Matched N also requires unique pairs by station ID, type, variable, position '
               '(0.001 degree) and pressure (0.1 hPa aloft) or height (1 m for 126/224/227). '
+              'Exact rounded seconds take priority. A ±1 second difference is allowed only '
+              'when each report has a single remaining candidate in the other system. '
               'Unidentified reports are omitted from matches. '
               'Bias is mean O minus model. Reduction = 100*(1-RMS_A/RMS_B). '
               'Model U/V use centered D-grid components without Earth rotation. '
