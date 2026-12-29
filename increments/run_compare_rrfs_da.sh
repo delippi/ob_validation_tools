@@ -1,8 +1,9 @@
 #!/bin/bash
 
-tag="simple_debug"
-tag="debug"
-tag="debug_2"
+tag="baseline002"
+#tag="simple_debug"
+#tag="debug"
+#tag="debug_4"
 gsi="det_na3km_3dvar_gsi_$tag"
 jedi="det_na3km_3dvar_jedi_$tag"
 FIX_GSI="/lfs/h1/ops/prod/packages/rrfs.v1.0.29/fix/gsi"
